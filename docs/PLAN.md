@@ -19,6 +19,8 @@ Dieser Plan ist noch nicht freigegeben. Abschnitt 1 listet die Annahmen, die ich
 | 7 | Push | Annahme: direkt an APNs/FCM aus einer Supabase Edge Function, kein Expo-Push-Dienst |
 | 8 | Alter und Sprache | Annahme: 18+-Selbstauskunft, gespeichert wird nur der Zeitpunkt der Bestätigung; App auf Deutsch, für weitere Sprachen vorbereitet |
 | 9 | Dual-Kamera | **entschieden**: gleichzeitige Aufnahme, wo das Gerät es kann; sonst direkt nacheinander (erst hinten, dann automatisch vorne) |
+| 10 | Karte | **entschieden**: OpenStreetMap-Daten, angezeigt mit MapLibre (statt react-native-maps), siehe Abschnitt 2a |
+| 11 | Dienste-Standort | **entschieden**: Dienste in Europa, wo möglich, siehe Abschnitt 2a |
 
 ---
 
@@ -30,7 +32,7 @@ Dieser Plan ist noch nicht freigegeben. Abschnitt 1 listet die Annahmen, die ich
 │  Expo + Expo Router + TS      │ HTTPS  │  Auth      E-Mail, Apple, Google     │
 │  TanStack Query (Server-Cache)├───────►│  Postgres  Tabellen + RLS            │
 │  supabase-js                  │        │  Storage   privater Bucket "photos"  │
-│  VisionCamera, Maps, Location │◄───────┤  Realtime  Feed-Updates              │
+│  VisionCamera, MapLibre (OSM) │◄───────┤  Realtime  Feed-Updates              │
 │  expo-notifications           │        │  Edge Fn   send-push, delete-account │
 └──────────────┬───────────────┘        └───────────────┬─────────────────────┘
                │                                        │
@@ -61,12 +63,39 @@ Dieser Plan ist noch nicht freigegeben. Abschnitt 1 listet die Annahmen, die ich
 | Google-Login | @react-native-google-signin/google-signin (native, Token an Supabase `signInWithIdToken`) |
 | Sichere Token-Ablage | expo-secure-store |
 | Standort | expo-location |
-| Karte | react-native-maps (iOS: Apple Maps, Android: Google Maps) |
+| Karte | @maplibre/maplibre-react-native (Vektorkarten mit OpenStreetMap-Daten) |
 | Kamera | react-native-vision-camera v5 |
 | Bildkompression | expo-image-manipulator |
 | Push | expo-notifications (natives Geräte-Token) |
 | Teilen | Share-API von React Native |
 | Tests | Jest + React Native Testing Library; pgTAP für RLS-Tests |
+
+
+## 2a. Karte und Dienste in Europa
+
+### Karte: MapLibre + OpenStreetMap
+- **MapLibre React Native** ist eine quelloffene Kartenbibliothek. Sie stellt Vektorkarten dar und kann jede beliebige Kartenquelle nutzen. react-native-maps zeigt dagegen auf iOS immer Apple Maps und auf Android Google Maps. OSM ginge dort nur als darübergelegte Bildkacheln. Nebenbei entfällt der Google-Maps-API-Schlüssel für Android.
+- **Vektorkacheln:** Die Karte wird nicht aus fertigen Bildern zusammengesetzt. Das Gerät bekommt Geometrie-Daten (Straßen, Gebäude) und zeichnet sie selbst. Das braucht weniger Datenvolumen, und das Aussehen (Farben) lässt sich frei an das eigene Design anpassen.
+- **Kachelquelle:** Die offiziellen OSM-Server (tile.openstreetmap.org) scheiden aus. Ihre Nutzungsrichtlinie verbietet Apps mit vielen Nutzern ohne vorherige Erlaubnis.
+  - Start: **VersaTiles** (tiles.versatiles.org). Kostenlos, kein API-Schlüssel, nach eigener Aussage ohne Tracking, OSM-Daten im Shortbread-Schema. **Wo die Server stehen, habe ich noch nicht geprüft.** Das kläre ich vor Meilenstein d.
+  - Später bei Bedarf: einen Deutschland- oder Europa-Ausschnitt als eine Datei bei einem EU-Hoster selbst hosten (Hetzner, Bunny.net). Dann sind wir von keinem Kachel-Dienst mehr abhängig.
+  - Die Kachel-URL kommt aus der Konfiguration (`.env`), ein Wechsel braucht also keinen Code-Umbau.
+- **Pflicht:** Quellenangabe "© OpenStreetMap-Mitwirkende" sichtbar auf der Karte (Lizenz ODbL).
+
+### Dienste und ihr Standort
+
+| Dienst | Zweck | Anbieter / Standort | Bewertung |
+|--------|-------|---------------------|-----------|
+| Supabase | Auth, Datenbank, Storage, Edge Functions | Supabase Inc. (USA), Daten in der Region Frankfurt | Daten liegen in der EU, die Firma sitzt in den USA. Ein Umzug in Selbst-Hosting ist möglich. |
+| E-Mail-Versand (Bestätigung, Passwort) | SMTP für Supabase Auth | **Brevo** (Frankreich) oder **Scaleway Transactional Email** (Frankreich) | EU. Nötig, weil der eingebaute Supabase-Mailversand nur für Tests gedacht ist. |
+| Landingpage + `.well-known` | Einladungslinks | **Bunny.net** (Slowenien) oder **Hetzner** (Deutschland) | EU, statt Cloudflare oder Netlify |
+| Kartenkacheln | Karte | VersaTiles, später selbst gehostet | siehe oben |
+| Push | Zustellung | Apple APNs, Google FCM | Lässt sich nicht vermeiden: Push auf iOS und Android läuft immer über Apple bzw. Google. Möglich für später: Inhalt verschlüsselt senden und erst auf dem Gerät entschlüsseln. |
+| Google-Login | Anmeldung | Google | nur, wenn der Nutzer ihn selbst wählt |
+| EAS Build | App bauen | Expo (USA) | verarbeitet nur Quellcode, keine Nutzerdaten |
+| EAS Update (Over-the-Air-Updates) | App-Code ohne Store aktualisieren | Expo (USA) | **vorerst nicht genutzt**: Dabei würden die Geräte der Nutzer Expo-Server kontaktieren (IP-Adressen). Updates laufen über die Stores. |
+| Fehlerberichte (später) | Absturzanalyse | z. B. Sentry mit EU-Datenregion oder GlitchTip selbst gehostet | Entscheidung in Meilenstein g |
+| Geocoding | – | – | wird nicht gebraucht: Ortsnamen gibt der Nutzer selbst ein, bei `approx` steht kein Ort im Push |
 
 ---
 
@@ -189,7 +218,7 @@ Jede Regel bekommt einen automatisierten Test (pgTAP): "Fremder sieht nichts", "
    - Freunde mit globalem Push-Aus,
    - Freunde, die dich stummgeschaltet haben,
    - Freunde in ihrer Ruhezeit.
-4. Sie sendet an APNs und FCM. Der Text lautet "Ben trinkt gerade ein Helles im Biergarten X". Den Ortsnamen enthält er nur bei `exact`, bei `approx` steht dort höchstens die Stadt.
+4. Sie sendet an APNs und FCM. Der Text lautet "Ben trinkt gerade ein Helles im Biergarten X". Den Ortsnamen enthält er nur bei `exact`. Bei `approx` und `off` steht dort kein Ort ("Ben trinkt gerade ein Helles"), dafür braucht es auch keinen Geocoding-Dienst.
 
 **Account löschen**
 Einstellungen → "Account löschen" → Bestätigung. Die Edge Function `delete-account` löscht die Storage-Dateien und danach den Auth-User. Alles Weitere entfernen die Kaskaden in der Datenbank.
@@ -271,6 +300,7 @@ Jeder Meilenstein ist lauffähig und getestet. Danach bekommst du eine Zusammenf
 |--------|--------|
 | VisionCamera v5 Multi-Cam ist auf Android geräteabhängig | Prüfung zur Laufzeit, Rückfall auf nacheinander (entschieden) |
 | iOS-Einladung ohne installierte App hängt an der Zwischenablage oder manueller Eingabe | Code ist kurz und gut lesbar; manuelle Eingabe immer möglich |
-| Google Maps auf Android braucht einen API-Schlüssel mit Zahlungskonto | Schlüssel auf die App-Signatur beschränken; Kosten prüfe ich vor Meilenstein d |
+| Der kostenlose Kachel-Dienst (VersaTiles) läuft ohne SLA und finanziert sich über Spenden | Die Kachel-URL ist konfigurierbar; bei Bedarf hosten wir selbst einen Deutschland- bzw. Europa-Ausschnitt (Abschnitt 2a) |
+| Supabase Inc. ist ein US-Unternehmen, auch wenn die Daten in Frankfurt liegen | Supabase ist Open Source und lässt sich später selbst hosten (z. B. bei Hetzner), ohne die App umzubauen |
 | Ob expo-image-manipulator EXIF zuverlässig entfernt | Test in Meilenstein f; falls nicht, Alternative |
 | Lokale Supabase-Umgebung braucht Docker | README beschreibt beide Wege: lokal mit Docker oder direkt gegen ein Supabase-Entwicklungsprojekt |
